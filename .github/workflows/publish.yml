@@ -1,0 +1,62 @@
+name: Publish verified static files
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  bundle:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch and verify public assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir site
+          cd site
+          cat > ../SHA256SUMS <<'FILES'
+          d75a2a2c238f0a12137fb6407819ed56ba8f6218abf72919571fd2ac37762da2  air-quality.js
+          37e6eb82f051bbb756f118b68b1bea3b23faf887da3e3f4bbd322e3a8c7add8b  app.js
+          1df973cd5367b16a4aace4d1b3518a8aff7928714fdca3d66618a360cf48e386  charts.js
+          4c5335459e8bd24acca19c3298e0ef80dfc069b26a8690b81e5abcd0290dcb16  favicon.svg
+          4dead2a5e9582f7282b5e3ce9db2ce8224e3c84953a7e57145d62b30903374c6  icon-192.png
+          d993a854c9fab276977066e57243765c2ac583ca9a1841029cf14da913c76f2d  icon-512.png
+          0a8b1c231764b24db0586beef9117bb1816ac83becb566ce6289ec9cf0a90fe3  icon.svg
+          372b06325eb9948aa9c0b05befe2a38310ad20c7be96a088d2116fa02ec0250f  index.html
+          e0c03b17c209040ccd7a632bbd166f7d198aca6ace393d470806fb446fea2278  manifest.json
+          a823215c67acd8570c8eefff65536305bce22c9c328b76bf93096f16a25bbe8f  pace-calculator.js
+          909556d297f886bc9a84ffaebbf7f44ae40eed9d5e6c662773aae6882649e082  reference-layout.css
+          70978cd93c74100b1fa00f90e5714411f6ab92a10bd27eb60c3e86c9ed844ecf  request.js
+          335df169acd8f651b96e1b9968e1c0c84802a401ea320a5476417bbb1ac8b783  responsive.css
+          b06e6b0e57cabaf96f5634f27cae31c6d80c3b7b334e43828ee381d807e4b697  running-coach.js
+          8cafb372ae338e9ab3337d1f17864967340dbde3472768c0ee662c074b2e7d93  running-score-config.js
+          baf87a0b5c63c155c3c00c6bf091e783f04458bcd6697a3b3292dca23bb30373  running-score.js
+          ad0935b4d8a135c9d787dab1e8df9ad16e072eea219308b1cd554955c41a58fd  service-worker.js
+          241320f477f99768e9bdcbbf1f90e6ddd6d8c97b521212fb5551bc2f3d9a6089  solar-times.js
+          b347b268762b38043d091795793a94900a851336fb32b2f6fde0f962965461d3  storage.js
+          dbec99a46784db915782b543ea141f9dd9d376f11637351954d90c0de1a7a2c6  styles.css
+          ac3207b1dc112ebe32d9bdb978ae1917a9ef4ce8f2cf06952bc3d917607d9d29  swiss-journal.css
+          ee30e15f24a11815ec1f57a5cb9a5b982ad7c492a4c8c89d13e6b06302678e9c  utils.js
+          2d01a871cd0d3988815386aa87dfa049d2a49dc64f28d0966e47bfe53a7d4641  weather.js
+          FILES
+          while read -r digest file; do
+            curl --fail --silent --show-error --max-time 25 --retry 2 --output "$file" "https://kdual-run.pages.dev/static/$digest"
+          done < ../SHA256SUMS
+          sha256sum --check --strict ../SHA256SUMS
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+          retention-days: 1
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: bundle
+    permissions:
+      pages: write
+      id-token: write
+    environment: github-pages
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
