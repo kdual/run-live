@@ -1,23 +1,37 @@
 name: Publish verified static files
 on:
   workflow_dispatch:
+    inputs:
+      manifest_sha256:
+        description: "Approved manifest SHA-256 (blank restores the fixed release)"
+        type: string
+        required: false
+        default: ""
 permissions: {}
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
   bundle:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'kdual/run-live' && github.ref == 'refs/heads/main' && github.actor == 'kdual' && github.triggering_actor == 'kdual'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Fetch and verify public assets
         shell: bash
+        env:
+          MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
         run: |
           set -euo pipefail
-          mkdir site
-          cd site
-          cat > ../SHA256SUMS <<'FILES'
+          python3 -I -B - <<'PY'
+          import hashlib
+          import http.client
+          import os
+          from pathlib import Path
+          import re
+
+          # Only this reviewed fixed release is used when no input is given.
+          baseline = b"""\
           d75a2a2c238f0a12137fb6407819ed56ba8f6218abf72919571fd2ac37762da2  air-quality.js
           37e6eb82f051bbb756f118b68b1bea3b23faf887da3e3f4bbd322e3a8c7add8b  app.js
           1df973cd5367b16a4aace4d1b3518a8aff7928714fdca3d66618a360cf48e386  charts.js
@@ -41,16 +55,54 @@ jobs:
           ac3207b1dc112ebe32d9bdb978ae1917a9ef4ce8f2cf06952bc3d917607d9d29  swiss-journal.css
           ee30e15f24a11815ec1f57a5cb9a5b982ad7c492a4c8c89d13e6b06302678e9c  utils.js
           2d01a871cd0d3988815386aa87dfa049d2a49dc64f28d0966e47bfe53a7d4641  weather.js
-          FILES
-          while read -r digest file; do
-            curl --fail --silent --show-error --max-time 25 --retry 2 --output "$file" "https://kdual-run.pages.dev/static/$digest"
-          done < ../SHA256SUMS
-          sha256sum --check --strict ../SHA256SUMS
+          """
+          approved = [line[66:] for line in baseline.splitlines()]
+
+          def require(condition):
+              if not condition:
+                  raise SystemExit("Static release verification failed")
+
+          def fetch(path, limit, expected):
+              # HTTPSConnection never follows redirects or sends credentials.
+              conn = http.client.HTTPSConnection("kdual-run.pages.dev", timeout=25)
+              try:
+                  conn.request("GET", path, headers={"Accept-Encoding": "identity"})
+                  response = conn.getresponse()
+                  require(response.status == 200)
+                  data = response.read(limit + 1)
+                  require(0 < len(data) <= limit)
+                  require(hashlib.sha256(data).hexdigest() == expected)
+                  return data
+              finally:
+                  conn.close()
+
+          require(len(approved) == 23 and approved == sorted(set(approved)))
+          manifest = baseline
+          key = os.environ["MANIFEST_SHA256"]
+          if key != "":
+              require(re.fullmatch("[0-9a-fA-F]{64}", key))
+              key = key.lower()
+              manifest = fetch("/manifests/" + key + ".txt", len(baseline), key)
+          lines = manifest.split(b"\n")
+          require(len(lines) == 24 and lines[-1] == b"")
+          files = {}
+          for line, name in zip(lines[:-1], approved, strict=True):
+              require(re.fullmatch(rb"[0-9a-f]{64}  [a-z0-9_.-]+", line))
+              require(line[66:] == name)
+              files[name.decode("ascii")] = line[:64].decode("ascii")
+          site = Path("site")
+          site.mkdir()
+          for name, digest in files.items():
+              with (site / name).open("xb") as asset:
+                  asset.write(fetch("/static/" + digest, 6 * 1024 * 1024, digest))
+          print("Verified 23 files for manifest", hashlib.sha256(manifest).hexdigest())
+          PY
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
           retention-days: 1
   publish:
+    if: github.repository == 'kdual/run-live' && github.ref == 'refs/heads/main' && github.actor == 'kdual' && github.triggering_actor == 'kdual'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: bundle
